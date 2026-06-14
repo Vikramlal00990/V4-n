@@ -21,6 +21,21 @@ app.use(express.json());
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
+// ─── API Key Auth (optional) ──────────────────────────────────
+// Set API_KEY env variable to enable auth, leave empty to disable
+const API_KEY = process.env.API_KEY || null;
+
+function authMiddleware(req, res, next) {
+  // Skip auth for dashboard, health, stats (read-only)
+  const openRoutes = ['/dashboard', '/health', '/stats', '/logs', '/errors', '/tokens', '/queue'];
+  if (!API_KEY || openRoutes.includes(req.path)) return next();
+  const key = req.headers['x-api-key'] || req.query.api_key;
+  if (key === API_KEY) return next();
+  return res.status(401).json({ ok: false, error: 'Unauthorized — invalid API key' });
+}
+
+app.use(authMiddleware);
+
 // ─── Config ───────────────────────────────────────────────────
 const CONFIG = {
   port:           Number(process.env.PORT)            || 5001,
@@ -102,15 +117,25 @@ async function getBrowser(proxy = null) {
   log('INFO', `Launching browser (proxy: ${proxyLabel})...`);
 
   const extraArgs = [
-    '--no-sandbox', '--disable-setuid-sandbox',
-    '--disable-dev-shm-usage', '--disable-gpu',
+    '--no-sandbox',
+    '--disable-setuid-sandbox',
+    '--disable-dev-shm-usage',
+    '--disable-gpu',
     '--no-zygote',
-    '--disable-features=VizDisplayCompositor',
+    '--single-process',
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--disable-features=VizDisplayCompositor,TranslateUI',
     '--disable-software-rasterizer',
     '--ignore-certificate-errors',
-    '--disable-extensions', '--mute-audio',
+    '--disable-extensions',
+    '--mute-audio',
     '--disable-background-timer-throttling',
     '--disable-renderer-backgrounding',
+    '--disable-backgrounding-occluded-windows',
+    '--disable-ipc-flooding-protection',
+    '--window-size=1280,720',
+    '--user-data-dir=/tmp/chrome-data',
     ...(proxy?.server ? [`--proxy-server=${proxy.server}`] : []),
   ];
 
@@ -244,10 +269,32 @@ async function solveOne(url, siteKey, action, type = 'v3', proxy = null) {
       log('WARN', `goto timeout — continuing: ${e.message.slice(0, 60)}`);
     }
 
+    // Set realistic user agent
+    await page.setUserAgent(
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
+    );
+
+    // Set extra headers to look more human
+    await page.setExtraHTTPHeaders({
+      'Accept-Language': 'en-US,en;q=0.9',
+      'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
+    });
+
+    // Override webdriver flag
+    await page.evaluateOnNewDocument(() => {
+      Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+      Object.defineProperty(navigator, 'plugins', { get: () => [1, 2, 3, 4, 5] });
+      Object.defineProperty(navigator, 'languages', { get: () => ['en-US', 'en'] });
+      window.chrome = { runtime: {} };
+    });
+
     // Human-like mouse movement
-    await page.mouse.move(300, 400, { steps: 8 });
-    await page.mouse.move(600, 300, { steps: 10 });
-    try { await page.evaluate(() => window.scrollBy(0, 150)); } catch {}
+    await page.mouse.move(100 + Math.random()*200, 200 + Math.random()*200, { steps: 10 });
+    await sleep(200 + Math.random()*300);
+    await page.mouse.move(400 + Math.random()*200, 300 + Math.random()*100, { steps: 12 });
+    await sleep(100 + Math.random()*200);
+    try { await page.evaluate(() => window.scrollBy(0, 100 + Math.random()*150)); } catch {}
+    await sleep(300 + Math.random()*400);
 
     let token;
 
